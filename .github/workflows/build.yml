@@ -1,0 +1,154 @@
+# Builds an MLabs Expo app for one platform and delivers it: store, Firebase or workflow artifact.
+#
+# Call it from an app repo (see README.md):
+#   jobs:
+#     build:
+#       uses: MayR-Labs/mlabs-expo-ship/.github/workflows/build.yml@v1
+#       with: { platform: android, target: production }
+#       secrets: { EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }} }
+#
+# The plan job reads the app's eas.json (action.yml at the repo root); the build itself runs on
+# GitHub's runners through ym-actions/expo-local-build.
+name: Build
+
+on:
+  workflow_call:
+    inputs:
+      platform:
+        description: "android or ios"
+        type: string
+        required: true
+      target:
+        description: "production, production-apk, preview, development, firebase-production, firebase-preview or emulator"
+        type: string
+        required: true
+      submit:
+        description: "auto submits store targets when eas.json allows it; false never submits"
+        type: string
+        default: auto
+      github-release:
+        description: "Attach the binary to a GitHub Release: auto (tag runs only), true or false"
+        type: string
+        default: auto
+      play-track:
+        description: "Google Play track for store submits (empty keeps the submit profile's track)"
+        type: string
+        default: ""
+      firebase-groups:
+        description: "Firebase tester group aliases, comma separated"
+        type: string
+        default: testers
+      firebase-app-id:
+        description: "Firebase app ID, or auto to read google-services.json / GoogleService-Info.plist"
+        type: string
+        default: auto
+      architectures:
+        description: "Android ABIs, comma separated. Empty picks by target (production: arm64-v8a,armeabi-v7a; emulator: x86_64,arm64-v8a; else arm64-v8a)"
+        type: string
+        default: ""
+      github-environment:
+        description: "GitHub environment for the build job. 'profile' uses the EAS profile name (for per-environment secrets such as Doppler tokens)"
+        type: string
+        default: ""
+      working-directory:
+        description: "Directory of the Expo app"
+        type: string
+        default: "."
+    secrets:
+      EXPO_TOKEN:
+        required: true
+      BUILD_ENV:
+        required: false
+      SENTRY_AUTH_TOKEN:
+        required: false
+      DOPPLER_TOKEN:
+        required: false
+      PLAY_SERVICE_ACCOUNT:
+        required: false
+      FIREBASE_SERVICE_ACCOUNT:
+        required: false
+    outputs:
+      profile:
+        value: ${{ jobs.plan.outputs.profile }}
+      artifact-url:
+        value: ${{ jobs.build.outputs.artifact-url }}
+      firebase-testing-url:
+        value: ${{ jobs.build.outputs.firebase-testing-url }}
+
+jobs:
+  plan:
+    name: Plan
+    runs-on: ubuntu-latest
+    outputs:
+      profile: ${{ steps.plan.outputs.profile }}
+      submit: ${{ steps.plan.outputs.submit }}
+      submit-profile: ${{ steps.plan.outputs.submit-profile }}
+      firebase: ${{ steps.plan.outputs.firebase }}
+      architectures: ${{ inputs.architectures || steps.plan.outputs.architectures }}
+      environment: ${{ inputs.github-environment == 'profile' && steps.plan.outputs.profile || inputs.github-environment }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: ${{ inputs.working-directory }}/eas.json
+          sparse-checkout-cone-mode: false
+
+      - id: plan
+        uses: MayR-Labs/mlabs-expo-ship@v1
+        with:
+          platform: ${{ inputs.platform }}
+          target: ${{ inputs.target }}
+          submit: ${{ inputs.submit }}
+          working-directory: ${{ inputs.working-directory }}
+
+      # Firebase targets build only when there is a way to upload: the secret itself, or a Doppler /
+      # BUILD_ENV source that can carry FIREBASE_SERVICE_ACCOUNT.
+      - name: Check Firebase credentials
+        if: steps.plan.outputs.firebase == 'true'
+        env:
+          HAS_FIREBASE: ${{ secrets.FIREBASE_SERVICE_ACCOUNT != '' }}
+          HAS_DOPPLER: ${{ secrets.DOPPLER_TOKEN != '' }}
+          BUILD_ENV: ${{ secrets.BUILD_ENV }}
+          GH_ENVIRONMENT: ${{ inputs.github-environment }}
+        run: |
+          if [ "$HAS_FIREBASE" = true ] || [ "$HAS_DOPPLER" = true ] || grep -q '^FIREBASE_SERVICE_ACCOUNT=.' <<<"$BUILD_ENV"; then
+            echo "Firebase credentials found."
+          elif [ -n "$GH_ENVIRONMENT" ]; then
+            # Environment secrets (e.g. a Doppler token per environment) are only visible to the build job.
+            echo "::notice::Firebase credentials will be read from the GitHub environment's secrets during the build."
+          else
+            echo "::error title=No Firebase credentials::Add a FIREBASE_SERVICE_ACCOUNT repository secret (a service account with the Firebase App Distribution Admin role) to use Firebase targets."
+            exit 1
+          fi
+
+      - name: Summary
+        env:
+          SUMMARY: ${{ steps.plan.outputs.summary }}
+        run: echo "### $SUMMARY" >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    name: ${{ inputs.platform == 'ios' && 'iOS' || 'Android' }} ${{ inputs.target }}
+    needs: plan
+    uses: ym-actions/expo-local-build/.github/workflows/main.yml@1.x
+    with:
+      platform: ${{ inputs.platform }}
+      profile: ${{ needs.plan.outputs.profile }}
+      working-directory: ${{ inputs.working-directory }}
+      environment: ${{ needs.plan.outputs.environment }}
+      build-name: ${{ inputs.platform == 'ios' && 'iOS' || 'Android' }} ${{ inputs.target }}
+      upload-artifact: 'true'
+      github-release: ${{ inputs.github-release }}
+      submit: ${{ needs.plan.outputs.submit }}
+      submit-profile: ${{ needs.plan.outputs.submit-profile }}
+      submit-track: ${{ inputs.platform == 'android' && inputs.play-track || '' }}
+      firebase-distribute: ${{ needs.plan.outputs.firebase }}
+      firebase-app-id: ${{ inputs.firebase-app-id }}
+      firebase-groups: ${{ inputs.firebase-groups }}
+      android-architectures: ${{ needs.plan.outputs.architectures }}
+      ccache: 'true'
+    secrets:
+      EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+      BUILD_ENV: ${{ secrets.BUILD_ENV }}
+      SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+      DOPPLER_TOKEN: ${{ secrets.DOPPLER_TOKEN }}
+      PLAY_SERVICE_ACCOUNT: ${{ secrets.PLAY_SERVICE_ACCOUNT }}
+      FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}

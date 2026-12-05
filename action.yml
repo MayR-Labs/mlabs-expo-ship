@@ -1,0 +1,54 @@
+name: MLabs Expo Ship – plan
+description: Turns a build target (production, preview, firebase-preview, …) into the EAS profile to build and where the binary goes, from the app's eas.json.
+author: MayR Labs
+branding:
+  icon: package
+  color: purple
+
+inputs:
+  platform:
+    description: "android or ios"
+    required: true
+  target:
+    description: "production, production-apk, preview, development, firebase-production, firebase-preview or emulator (iOS: production, preview, development, firebase-preview, emulator)"
+    required: true
+  submit:
+    description: "auto submits store targets when eas.json has a matching submit profile; false never submits (tag builds)"
+    required: false
+    default: auto
+  working-directory:
+    description: "Directory that holds eas.json"
+    required: false
+    default: "."
+
+outputs:
+  profile:
+    description: EAS build profile to build
+    value: ${{ steps.plan.outputs.profile }}
+  submit:
+    description: "'true' when the binary goes to the store with eas submit"
+    value: ${{ steps.plan.outputs.submit }}
+  submit-profile:
+    description: eas.json submit profile to use
+    value: ${{ steps.plan.outputs.submit-profile }}
+  firebase:
+    description: "'true' when the binary goes to Firebase App Distribution"
+    value: ${{ steps.plan.outputs.firebase }}
+  architectures:
+    description: Android ABIs to compile
+    value: ${{ steps.plan.outputs.architectures }}
+  summary:
+    description: One line describing the plan
+    value: ${{ steps.plan.outputs.summary }}
+
+runs:
+  using: composite
+  steps:
+    - id: plan
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        PLATFORM: ${{ inputs.platform }}
+        TARGET: ${{ inputs.target }}
+        SUBMIT: ${{ inputs.submit }}
+      run: python3 "$GITHUB_ACTION_PATH/resolve.py" "$PLATFORM" "$TARGET" eas.json "$SUBMIT"
