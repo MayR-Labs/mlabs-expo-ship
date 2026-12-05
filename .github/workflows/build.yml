@@ -88,9 +88,6 @@ jobs:
       environment: ${{ inputs.github-environment == 'profile' && steps.plan.outputs.profile || inputs.github-environment }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          sparse-checkout: ${{ inputs.working-directory }}/eas.json
-          sparse-checkout-cone-mode: false
 
       - id: plan
         uses: MayR-Labs/mlabs-expo-ship@v1
